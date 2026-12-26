@@ -144,7 +144,7 @@ function getClientForAccount(email) {
   if (emails.length === 0) return null;
   const targetEmail = (email && accounts[email]) ? email : emails[emails.length - 1];
   const client = getOAuthClient();
-  client.setCredentials(accounts[targetEmail].tokens);
+  client.setCredentials(typeof accounts[targetEmail].tokens === "string" ? JSON.parse(accounts[targetEmail].tokens) : (accounts[targetEmail].tokens && accounts[targetEmail].tokens.tokens ? accounts[targetEmail].tokens.tokens : accounts[targetEmail].tokens));
   client.on('tokens', (newTokens) => {
     const acc = loadAccounts();
     if (acc[targetEmail]) {
