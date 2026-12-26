@@ -121,7 +121,21 @@ function loadAccounts() {
 function saveAccounts(data) {
   try {
     fs.writeFileSync(ACCOUNTS_FILE, JSON.stringify(data, null, 2));
-  } catch (e) {}
+  } catch (e) {
+    console.error("Dosya yazma hatasi:", e.message);
+  }
+  if (pool && data && typeof data === "object") {
+    for (const [email, tokens] of Object.entries(data)) {
+      if (!email || !tokens) continue;
+      pool.query(
+        `INSERT INTO google_accounts (email, tokens, updated_at)
+         VALUES ($1, $2::jsonb, NOW())
+         ON CONFLICT (email)
+         DO UPDATE SET tokens = EXCLUDED.tokens, updated_at = NOW()`,
+        [email, JSON.stringify(tokens)]
+      ).catch((err) => console.error("DB google_accounts yazma hatasi (" + email + "):", err.message));
+    }
+  }
 }
 
 function getClientForAccount(email) {
