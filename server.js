@@ -178,24 +178,28 @@ app.get('/api/google/drive/files', async (req, res) => {
   }
 });
 
-// 6. Drive dosya önizleme / indirme proxy'si (hesap destekli)
-app.get('/api/google/drive/file/:id', async (req, res) => {
+// Drive dosya önizleme / indirme proxy'si (hesap destekli)
+app.get("/api/google/drive/file/:id", async (req, res) => {
   const entry = getClientForAccount(req.query.account);
-  if (!entry) return res.status(401).json({ error: 'Bagli hesap yok' });
+  if (!entry) return res.status(401).json({ error: "Bagli hesap yok" });
   try {
-    const drive = google.drive({ version: 'v3', auth: entry.client });
-    const meta = await drive.files.get({ fileId: req.params.id, fields: 'name, mimeType' });
+    const drive = google.drive({ version: "v3", auth: entry.client });
+    const meta = await drive.files.get({
+      fileId: req.params.id,
+      fields: "name, mimeType",
+      supportsAllDrives: true
+    });
     const streamRes = await drive.files.get(
-      { fileId: req.params.id, alt: 'media' },
-      { responseType: 'stream' }
+      { fileId: req.params.id, alt: "media", supportsAllDrives: true },
+      { responseType: "stream" }
     );
-    res.setHeader('Content-Type', meta.data.mimeType || 'application/octet-stream');
-    if (req.query.download === '1') {
-      res.setHeader('Content-Disposition', 'attachment; filename="' + encodeURIComponent(meta.data.name) + '"');
+    res.setHeader("Content-Type", meta.data.mimeType || "application/octet-stream");
+    if (req.query.download === "1") {
+      res.setHeader("Content-Disposition", "attachment; filename=\"" + encodeURIComponent(meta.data.name) + "\"");
     }
     streamRes.data.pipe(res);
   } catch (err) {
-    res.status(500).json({ error: 'Dosya alinamadi' });
+    res.status(500).json({ error: "Dosya alinamadi" });
   }
 });
 
