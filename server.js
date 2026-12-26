@@ -135,6 +135,7 @@ app.get('/api/oauth/google/url', (req, res) => {
       'https://www.googleapis.com/auth/userinfo.email',
       'https://www.googleapis.com/auth/gmail.modify',
       'https://www.googleapis.com/auth/drive.readonly',
+  'https://www.googleapis.com/auth/photoslibrary.readonly.appcreateddata',
       'https://www.googleapis.com/auth/photospicker.mediaitems.readonly'
     ]
   });
@@ -455,6 +456,23 @@ app.post("/api/google/request-access", async (req, res) => {
   } catch (err) {
     console.error("Izin maili gonderilemedi:", err.message);
     res.json({ ok: true, targetEmail, authUrl, sent: false, note: "Mail gonderilemedi, linki kopyalayabilirsiniz: " + err.message });
+  }
+});
+
+
+app.get("/api/google/photos/app-items", async (req, res) => {
+  try {
+    const entry = getClientForAccount(req.query.account);
+    if (!entry) return res.status(401).json({ error: "Bagli Google hesabi bulunamadi" });
+    const { token } = await entry.client.getAccessToken();
+    const r = await fetch("https://photoslibrary.googleapis.com/v1/mediaItems?pageSize=25", {
+      headers: { Authorization: "Bearer " + token }
+    });
+    const data = await r.json();
+    if (!r.ok) return res.status(r.status).json(data);
+    return res.json({ account: entry.email, items: data.mediaItems || [] });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
   }
 });
 
