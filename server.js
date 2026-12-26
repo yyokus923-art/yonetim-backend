@@ -232,7 +232,10 @@ app.get('/api/google/gmail/messages', async (req, res) => {
     );
     res.json({ account: entry.email, messages: details });
   } catch (err) {
-    res.status(500).json({ error: 'Gmail verisi alinamadi', detail: err.message });
+    if (err && String(err.message).includes("Mail service not enabled")) {
+      return res.json({ account: req.query.account || "", messages: [], note: "Bu hesapta Gmail servisi aktif degil (Google Drive verileri kullanilabilir)." });
+    }
+    res.status(500).json({ error: "Gmail verisi alinamadi", detail: err.message });
   }
 });
 
