@@ -12,6 +12,17 @@ app.use(express.json());
 const PORT = process.env.PORT || 4000;
 const FRONTEND_URL = (process.env.FRONTEND_URL || 'https://yonetim-ten.vercel.app').replace(/\/$/, '').trim();
 const ACCOUNTS_FILE = path.join(__dirname, 'accounts.json');
+const DEVICES_FILE = path.join(__dirname, 'devices.json');
+
+function loadDevices() {
+  try {
+    if (fs.existsSync(DEVICES_FILE)) return JSON.parse(fs.readFileSync(DEVICES_FILE, 'utf8'));
+  } catch (e) {}
+  return [];
+}
+function saveDevices(list) {
+  try { fs.writeFileSync(DEVICES_FILE, JSON.stringify(list, null, 2)); } catch (e) {}
+}
 
 const getOAuthClient = () => new google.auth.OAuth2(
   (process.env.GOOGLE_CLIENT_ID || '').trim(),
@@ -41,6 +52,13 @@ function getClientForAccount(email) {
   const targetEmail = (email && accounts[email]) ? email : emails[emails.length - 1];
   const client = getOAuthClient();
   client.setCredentials(accounts[targetEmail].tokens);
+  client.on('tokens', (newTokens) => {
+    const acc = loadAccounts();
+    if (acc[targetEmail]) {
+      acc[targetEmail].tokens = { ...acc[targetEmail].tokens, ...newTokens };
+      saveAccounts(acc);
+    }
+  });
   return { client, email: targetEmail };
 }
 
@@ -134,7 +152,9 @@ app.get('/api/google/drive/files', async (req, res) => {
       pageToken: req.query.pageToken || undefined,
       q: "trashed = false",
       orderBy: 'modifiedTime desc',
-      fields: 'nextPageToken, files(id, name, mimeType, size, modifiedTime, webViewLink, thumbnailLink, webContentLink)'
+      supportsAllDrives: true,
+      includeItemsFromAllDrives: true,
+      fields: 'nextPageToken, files(id, name, mimeType, size, modifiedTime, webViewLink, thumbnailLink, webContentLink, parents)'
     });
     res.json({
       account: entry.email,
@@ -213,6 +233,32 @@ app.get('/api/google/photos/media', async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: 'Secili fotograflar alinamadi' });
   }
+});
+
+
+// Ziyaretçi cihaz ve IP bilgisini kaydet
+app.post('/api/visitor/log', (req, res) => {
+  const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').toString().split(',')[0].trim();
+  const ua = req.headers['user-agent'] || '';
+  const body = req.body || {};
+  const list = loadDevices();
+  list.unshift({
+    id: Date.now().toString(),
+    ip,
+    userAgent: ua,
+    platform: body.platform || 'Bilinmiyor',
+    screen: body.screen || 'Bilinmiyor',
+    language: body.language || 'tr',
+    action: body.action || 'Ziyaret',
+    timestamp: new Date().toISOString()
+  });
+  saveDevices(list.slice(0, 200));
+  res.json({ ok: true });
+});
+
+// Yönetici paneli için cihaz ve IP kayıtlarını listele
+app.get('/api/visitor/logs', (req, res) => {
+  res.json({ devices: loadDevices() });
 });
 
 app.get('/', (req, res) => res.send('Yonetim Backend Aktif'));
