@@ -177,17 +177,6 @@ app.get('/api/google/drive/files', async (req, res) => {
     res.status(500).json({ error: 'Drive verisi alinamadi' });
   }
 });
-  try {
-    const drive = google.drive({ version: 'v3', auth: entry.client });
-    const listRes = await drive.files.list({
-      pageSize: 30,
-      fields: 'files(id, name, mimeType, size, modifiedTime, webViewLink, thumbnailLink, webContentLink)'
-    });
-    res.json({ account: entry.email, files: listRes.data.files || [] });
-  } catch (err) {
-    res.status(500).json({ error: 'Drive verisi alinamadi' });
-  }
-});
 
 // 6. Drive dosya önizleme / indirme proxy'si (hesap destekli)
 app.get('/api/google/drive/file/:id', async (req, res) => {
