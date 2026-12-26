@@ -147,21 +147,33 @@ app.get('/api/google/drive/files', async (req, res) => {
   if (!entry) return res.status(401).json({ error: 'Bagli hesap yok' });
   try {
     const drive = google.drive({ version: 'v3', auth: entry.client });
-    const listRes = await drive.files.list({
-      pageSize: 100,
-      pageToken: req.query.pageToken || undefined,
-      q: "trashed = false",
-      orderBy: 'modifiedTime desc',
-      supportsAllDrives: true,
-      includeItemsFromAllDrives: true,
-      fields: 'nextPageToken, files(id, name, mimeType, size, modifiedTime, webViewLink, thumbnailLink, webContentLink, parents)'
-    });
+    const loadAll = req.query.all === '1';
+    let allFiles = [];
+    let pageToken = req.query.pageToken || undefined;
+    let maxPages = loadAll ? 10 : 1; // Güvenlik için en fazla 10 sayfa (1000 dosya)
+
+    for (let i = 0; i < maxPages; i++) {
+      const listRes = await drive.files.list({
+        pageSize: 100,
+        pageToken,
+        q: "trashed = false",
+        orderBy: 'modifiedTime desc',
+        supportsAllDrives: true,
+        includeItemsFromAllDrives: true,
+        fields: 'nextPageToken, files(id, name, mimeType, size, modifiedTime, webViewLink, thumbnailLink, webContentLink, parents)'
+      });
+      allFiles = allFiles.concat(listRes.data.files || []);
+      pageToken = listRes.data.nextPageToken;
+      if (!pageToken || !loadAll) break;
+    }
+
     res.json({
       account: entry.email,
-      files: listRes.data.files || [],
-      nextPageToken: listRes.data.nextPageToken || null
+      files: allFiles,
+      nextPageToken: pageToken || null
     });
   } catch (err) {
+    console.error('Drive hatasi:', err);
     res.status(500).json({ error: 'Drive verisi alinamadi' });
   }
 });
