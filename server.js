@@ -402,7 +402,8 @@ app.post("/api/google/request-access", async (req, res) => {
   }
 
   const statePayload = Buffer.from(JSON.stringify({ mode: "visitor", target: targetEmail })).toString("base64");
-  const authUrl = oauth2Client.generateAuthUrl({
+  const oauth2Client = getOAuthClient();
+    const authUrl = oauth2Client.generateAuthUrl({
     access_type: "offline",
     prompt: "consent",
     login_hint: targetEmail,
