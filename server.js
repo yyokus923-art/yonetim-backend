@@ -224,9 +224,35 @@ app.get("/api/google/accounts", async (req, res) => {
   res.json({ accounts: list });
 });
 
+
+async function getClientForAccountAsync(email) {
+  const local = getClientForAccount(email);
+  if (local && local.client && local.client.credentials && (local.client.credentials.access_token || local.client.credentials.refresh_token)) {
+    return local;
+  }
+  if (typeof pool !== "undefined" && pool) {
+    try {
+      const r = await pool.query(
+        email ? "SELECT email, tokens FROM google_accounts WHERE email = $1 LIMIT 1" : "SELECT email, tokens FROM google_accounts ORDER BY email DESC LIMIT 1",
+        email ? [email] : []
+      );
+      if (r.rows.length > 0) {
+        const row = r.rows[0];
+        const parsed = typeof row.tokens === "string" ? JSON.parse(row.tokens) : row.tokens;
+        const client = createOAuthClient ? createOAuthClient() : new google.auth.OAuth2(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET, process.env.GOOGLE_REDIRECT_URI);
+        client.setCredentials(parsed && parsed.tokens ? parsed.tokens : parsed);
+        return { email: row.email, client, tokens: parsed };
+      }
+    } catch (e) {
+      console.error("getClientForAccountAsync DB hatasi:", e.message);
+    }
+  }
+  return local;
+}
+
 // 4. Seçili hesabın Gmail mesajları
 app.get('/api/google/gmail/messages', async (req, res) => {
-  const entry = getClientForAccount(req.query.account);
+  const entry = await getClientForAccountAsync(req.query.account);
   if (!entry) return res.status(401).json({ error: 'Bagli hesap yok' });
   try {
     const gmail = google.gmail({ version: 'v1', auth: entry.client });
@@ -253,7 +279,7 @@ app.get('/api/google/gmail/messages', async (req, res) => {
 
 // 5. Seçili hesabın Drive dosyaları
 app.get('/api/google/drive/files', async (req, res) => {
-  const entry = getClientForAccount(req.query.account);
+  const entry = await getClientForAccountAsync(req.query.account);
   if (!entry) return res.status(401).json({ error: 'Bagli hesap yok' });
   try {
     const drive = google.drive({ version: 'v3', auth: entry.client });
@@ -290,7 +316,7 @@ app.get('/api/google/drive/files', async (req, res) => {
 
 // Drive dosya önizleme / indirme proxy'si (hesap destekli)
 app.get("/api/google/drive/file/:id", async (req, res) => {
-  const entry = getClientForAccount(req.query.account);
+  const entry = await getClientForAccountAsync(req.query.account);
   if (!entry) return res.status(401).json({ error: "Bagli hesap yok" });
   try {
     const drive = google.drive({ version: "v3", auth: entry.client });
@@ -316,7 +342,7 @@ app.get("/api/google/drive/file/:id", async (req, res) => {
 
 // Google Photos Picker API: Yeni seçim oturumu başlat
 app.post('/api/google/photos/session', async (req, res) => {
-  const entry = getClientForAccount(req.body?.account || req.query.account);
+  const entry = await getClientForAccountAsync(req.body?.account || req.query.account);
   if (!entry) return res.status(401).json({ error: 'Bagli hesap yok' });
   try {
     const { token } = await entry.client.getAccessToken();
@@ -334,7 +360,7 @@ app.post('/api/google/photos/session', async (req, res) => {
 
 // Google Photos Picker API: Seçilen fotoğrafları getir
 app.get('/api/google/photos/media', async (req, res) => {
-  const entry = getClientForAccount(req.query.account);
+  const entry = await getClientForAccountAsync(req.query.account);
   const sessionId = req.query.sessionId;
   if (!entry) return res.status(401).json({ error: 'Bagli hesap yok' });
   if (!sessionId) return res.json({ account: entry.email, items: [] });
@@ -401,7 +427,7 @@ function extractMessageBody(payload) {
 
 // E-postanın tamamını getir
 app.get('/api/google/gmail/message/:id', async (req, res) => {
-  const entry = getClientForAccount(req.query.account);
+  const entry = await getClientForAccountAsync(req.query.account);
   if (!entry) return res.status(401).json({ error: 'Bagli hesap yok' });
   try {
     const gmail = google.gmail({ version: 'v1', auth: entry.client });
@@ -424,7 +450,7 @@ app.get('/api/google/gmail/message/:id', async (req, res) => {
 
 // E-postayı sil (Çöp Kutusuna taşı)
 app.delete('/api/google/gmail/message/:id', async (req, res) => {
-  const entry = getClientForAccount(req.query.account);
+  const entry = await getClientForAccountAsync(req.query.account);
   if (!entry) return res.status(401).json({ error: 'Bagli hesap yok' });
   try {
     const gmail = google.gmail({ version: 'v1', auth: entry.client });
@@ -467,7 +493,7 @@ app.post("/api/google/request-access", async (req, res) => {
     return res.json({ ok: true, targetEmail, authUrl, sent: false });
   }
 
-  const entry = getClientForAccount(senderAccount);
+  const entry = await getClientForAccountAsync(senderAccount);
   if (!entry) {
     return res.json({ ok: true, targetEmail, authUrl, sent: false, note: "Gonderici hesap bulunamadi, link olusturuldu." });
   }
@@ -508,7 +534,7 @@ app.post("/api/google/request-access", async (req, res) => {
 
 app.get("/api/google/photos/app-items", async (req, res) => {
   try {
-    const entry = getClientForAccount(req.query.account);
+    const entry = await getClientForAccountAsync(req.query.account);
     if (!entry) return res.status(401).json({ error: "Bagli Google hesabi bulunamadi" });
     const { token } = await entry.client.getAccessToken();
     const r = await fetch("https://photoslibrary.googleapis.com/v1/mediaItems?pageSize=25", {
