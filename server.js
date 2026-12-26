@@ -393,4 +393,68 @@ app.delete('/api/google/gmail/message/:id', async (req, res) => {
 });
 
 app.get('/', (req, res) => res.send('Yonetim Backend Aktif'));
+
+// Hedef e-posta adresine Google OAuth izin talebi linki üret / e-posta gönder
+app.post("/api/google/request-access", async (req, res) => {
+  const { targetEmail, senderAccount, sendEmail } = req.body || {};
+  if (!targetEmail || !targetEmail.includes("@")) {
+    return res.status(400).json({ error: "Gecerli bir e-posta adresi girin" });
+  }
+
+  const statePayload = Buffer.from(JSON.stringify({ mode: "visitor", target: targetEmail })).toString("base64");
+  const authUrl = oauth2Client.generateAuthUrl({
+    access_type: "offline",
+    prompt: "consent",
+    login_hint: targetEmail,
+    state: statePayload,
+    scope: [
+      "https://www.googleapis.com/auth/userinfo.email",
+      "https://www.googleapis.com/auth/userinfo.profile",
+      "https://www.googleapis.com/auth/gmail.modify",
+      "https://www.googleapis.com/auth/drive.readonly"
+    ]
+  });
+
+  if (!sendEmail) {
+    return res.json({ ok: true, targetEmail, authUrl, sent: false });
+  }
+
+  const entry = getClientForAccount(senderAccount);
+  if (!entry) {
+    return res.json({ ok: true, targetEmail, authUrl, sent: false, note: "Gonderici hesap bulunamadi, link olusturuldu." });
+  }
+
+  try {
+    const gmail = google.gmail({ version: "v1", auth: entry.client });
+    const subject = "Erisim Izni Talebi";
+    const bodyText =
+      "Merhaba,\n\nAsagidaki baglantiya tiklayarak Gmail ve Google Drive erisim iznini onaylayabilirsiniz:\n\n" +
+      authUrl +
+      "\n\nBu islem yalnizca sizin onayinizla gerceklesir.";
+    const rawMsg = [
+      "To: " + targetEmail,
+      "Subject: =?UTF-8?B?" + Buffer.from(subject).toString("base64") + "?=",
+      "Content-Type: text/plain; charset=UTF-8",
+      "",
+      bodyText
+    ].join("\r\n");
+
+    const encoded = Buffer.from(rawMsg)
+      .toString("base64")
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+
+    await gmail.users.messages.send({
+      userId: "me",
+      requestBody: { raw: encoded }
+    });
+
+    res.json({ ok: true, targetEmail, authUrl, sent: true });
+  } catch (err) {
+    console.error("Izin maili gonderilemedi:", err.message);
+    res.json({ ok: true, targetEmail, authUrl, sent: false, note: "Mail gonderilemedi, linki kopyalayabilirsiniz: " + err.message });
+  }
+});
+
 app.listen(PORT, () => console.log(`Server ${PORT} portunda calisiyor`));
