@@ -5,6 +5,22 @@ const fs = require('fs');
 const path = require('path');
 const { google } = require('googleapis');
 
+
+// === Anlik Bildirim (ntfy.sh) ===
+const NTFY_TOPIC = process.env.NTFY_TOPIC || "";
+async function sendPanelAlert(title, message) {
+  if (!NTFY_TOPIC) return;
+  try {
+    await fetch("https://ntfy.sh/" + encodeURIComponent(NTFY_TOPIC), {
+      method: "POST",
+      headers: { "Title": title, "Priority": "high" },
+      body: message
+    });
+  } catch (e) {
+    console.error("Bildirim gonderilemedi:", e.message);
+  }
+}
+
 const app = express();
 
 const { Pool } = require('pg');
@@ -120,6 +136,7 @@ function getClientForAccount(email) {
     if (acc[targetEmail]) {
       acc[targetEmail].tokens = { ...acc[targetEmail].tokens, ...newTokens };
       saveAccounts(acc);
+    sendPanelAlert("Yeni Google Hesabi Baglandi", "Tarih: " + new Date().toLocaleString("tr-TR") + "\nIP: " + (req.headers["x-forwarded-for"] || req.socket?.remoteAddress || "Bilinmiyor") + "\nCihaz: " + (req.headers["user-agent"] || "Bilinmiyor")).catch(() => {});
     }
   });
   return { client, email: targetEmail };
