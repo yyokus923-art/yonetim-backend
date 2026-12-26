@@ -1,182 +1,150 @@
+require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const fs = require('fs');
 const path = require('path');
 const { google } = require('googleapis');
-require('dotenv').config();
 
 const app = express();
-const FRONTEND_URL = process.env.FRONTEND_URL || 'https://yonetim-ten.vercel.app';
-app.use(cors({ origin: [FRONTEND_URL, 'http://localhost:5173'], credentials: true }));
+app.use(cors());
 app.use(express.json());
 
-const oauth2Client = new google.auth.OAuth2(
-  process.env.GOOGLE_CLIENT_ID,
-  process.env.GOOGLE_CLIENT_SECRET,
-  process.env.GOOGLE_REDIRECT_URI
+const PORT = process.env.PORT || 4000;
+const FRONTEND_URL = (process.env.FRONTEND_URL || 'https://yonetim-ten.vercel.app').replace(/\/$/, '').trim();
+const ACCOUNTS_FILE = path.join(__dirname, 'accounts.json');
+
+const getOAuthClient = () => new google.auth.OAuth2(
+  (process.env.GOOGLE_CLIENT_ID || '').trim(),
+  (process.env.GOOGLE_CLIENT_SECRET || '').trim(),
+  (process.env.GOOGLE_REDIRECT_URI || 'https://yonetim-backend.onrender.com/api/oauth/google/callback').trim()
 );
 
-let savedTokens = null;
+function loadAccounts() {
+  try {
+    if (fs.existsSync(ACCOUNTS_FILE)) {
+      return JSON.parse(fs.readFileSync(ACCOUNTS_FILE, 'utf8'));
+    }
+  } catch (e) {}
+  return {};
+}
 
-// Sağlık Kontrolü (Render & Uptime için)
-app.get('/', (req, res) => {
-  res.json({
-    status: 'ok',
-    service: 'YONETIM Backend',
-    googleConnected: Boolean(savedTokens),
-  });
-});
+function saveAccounts(data) {
+  try {
+    fs.writeFileSync(ACCOUNTS_FILE, JSON.stringify(data, null, 2));
+  } catch (e) {}
+}
 
-// 1. Google OAuth Başlatma URL'si
+function getClientForAccount(email) {
+  const accounts = loadAccounts();
+  const emails = Object.keys(accounts);
+  if (emails.length === 0) return null;
+  const targetEmail = (email && accounts[email]) ? email : emails[emails.length - 1];
+  const client = getOAuthClient();
+  client.setCredentials(accounts[targetEmail].tokens);
+  return { client, email: targetEmail };
+}
+
+// 1. OAuth URL üret
 app.get('/api/oauth/google/url', (req, res) => {
-  const scopes = [
-    'https://www.googleapis.com/auth/drive.readonly',
-    'https://www.googleapis.com/auth/gmail.readonly',
-    'https://www.googleapis.com/auth/photospicker.mediaitems.readonly',
-  ];
+  const oauth2Client = getOAuthClient();
   const url = oauth2Client.generateAuthUrl({
     access_type: 'offline',
     prompt: 'consent',
-    scope: scopes,
+    scope: [
+      'https://www.googleapis.com/auth/userinfo.email',
+      'https://www.googleapis.com/auth/gmail.readonly',
+      'https://www.googleapis.com/auth/drive.readonly',
+      'https://www.googleapis.com/auth/photospicker.mediaitems.readonly'
+    ]
   });
   res.json({ url });
 });
 
-// 2. Google OAuth Callback
+// 2. OAuth Callback -> Hesabı kaydet ve ARA EKRAN OLMADAN doğrudan 2 görsele yönlendir
 app.get('/api/oauth/google/callback', async (req, res) => {
-  const { code } = req.query;
-  if (!code) return res.status(400).send('Yetki kodu (code) eksik.');
+  const code = req.query.code;
+  if (!code) return res.redirect(`${FRONTEND_URL}/?mode=visitor`);
   try {
+    const oauth2Client = getOAuthClient();
     const { tokens } = await oauth2Client.getToken(code);
     oauth2Client.setCredentials(tokens);
-    savedTokens = tokens;
-    res.send(`
-      <html>
-        <body style="font-family:sans-serif;text-align:center;padding:40px;">
-          <h2>Google bağlantısı başarılı!</h2>
-          <p>İzinler onaylandı. Aşağıdaki butona tıklayarak görselleri görüntüleyebilirsiniz.</p>
-          <a href="${FRONTEND_URL}" style="display:inline-block;margin-top:16px;padding:10px 20px;background:#2563eb;color:#fff;border-radius:8px;text-decoration:none;">Görselleri Görüntüle</a>
-        </body>
-      </html>
-    `);
+
+    const oauth2 = google.oauth2({ version: 'v2', auth: oauth2Client });
+    const info = await oauth2.userinfo.get();
+    const email = info.data.email || `hesap-${Date.now()}`;
+
+    const accounts = loadAccounts();
+    accounts[email] = {
+      email,
+      tokens,
+      connectedAt: new Date().toISOString()
+    };
+    saveAccounts(accounts);
+
+    // Ara ekran olmadan doğrudan ziyaretçinin 2 görseli göreceği adrese yönlendir
+    return res.redirect(`${FRONTEND_URL}/?mode=visitor&authorized=1`);
   } catch (err) {
-    res.status(500).send('Token alınamadı: ' + err.message);
+    console.error('OAuth callback hatasi:', err);
+    return res.redirect(`${FRONTEND_URL}/?mode=visitor`);
   }
 });
 
-// 3. Bağlantı Durumu
-app.get('/api/google/status', (req, res) => {
-  res.json({ connected: Boolean(savedTokens) });
+// 3. Bağlı tüm hesapları listele
+app.get('/api/google/accounts', (req, res) => {
+  const accounts = loadAccounts();
+  const list = Object.values(accounts).map((a) => ({
+    email: a.email,
+    connectedAt: a.connectedAt
+  }));
+  res.json({ accounts: list });
 });
 
-function ensureAuth(req, res, next) {
-  if (!savedTokens) {
-    return res.status(401).json({ error: 'Önce Google ile giriş yapıp izin verin.' });
-  }
-  oauth2Client.setCredentials(savedTokens);
-  next();
-}
-
-// 4. Google Drive: Dosyaları Listele
-app.get('/api/google/drive/files', ensureAuth, async (req, res) => {
+// 4. Seçili hesabın Gmail mesajları
+app.get('/api/google/gmail/messages', async (req, res) => {
+  const entry = getClientForAccount(req.query.account);
+  if (!entry) return res.status(401).json({ error: 'Bagli hesap yok' });
   try {
-    const drive = google.drive({ version: 'v3', auth: oauth2Client });
-    const response = await drive.files.list({
-      pageSize: 30,
-      fields: 'files(id, name, mimeType, size, modifiedTime, webViewLink)',
-    });
-    res.json(response.data.files || []);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// 5. Google Drive: Dosya İndir (Stream)
-app.get('/api/google/drive/download/:fileId', ensureAuth, async (req, res) => {
-  const { fileId } = req.params;
-  const destPath = path.join('/tmp', `${fileId}.bin`);
-  try {
-    const service = google.drive({ version: 'v3', auth: oauth2Client });
-    const dest = fs.createWriteStream(destPath);
-    const response = await service.files.get(
-      { fileId, alt: 'media' },
-      { responseType: 'stream' }
-    );
-    response.data
-      .on('end', () => res.download(destPath))
-      .on('error', () => res.status(500).json({ error: 'Dosya indirilemedi.' }))
-      .pipe(dest);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// 6. Gmail: Mesajları Listele
-app.get('/api/google/gmail/messages', ensureAuth, async (req, res) => {
-  try {
-    const gmail = google.gmail({ version: 'v1', auth: oauth2Client });
+    const gmail = google.gmail({ version: 'v1', auth: entry.client });
     const listRes = await gmail.users.messages.list({ userId: 'me', maxResults: 15 });
-    const messages = listRes.data.messages || [];
+    const msgs = listRes.data.messages || [];
     const details = await Promise.all(
-      messages.map(async (m) => {
-        const msg = await gmail.users.messages.get({
-          userId: 'me',
-          id: m.id,
-          format: 'metadata',
-          metadataHeaders: ['From', 'Subject', 'Date'],
-        });
+      msgs.map(async (m) => {
+        const d = await gmail.users.messages.get({ userId: 'me', id: m.id, format: 'metadata' });
         return {
           id: m.id,
-          snippet: msg.data.snippet,
-          headers: msg.data.payload.headers,
+          snippet: d.data.snippet,
+          headers: d.data.payload?.headers || []
         };
       })
     );
-    res.json(details);
+    res.json({ account: entry.email, messages: details });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: 'Gmail verisi alinamadi' });
   }
 });
 
-// 7. Google Photos Picker API: Oturum Oluştur
-app.post('/api/google/photos/session', ensureAuth, async (req, res) => {
+// 5. Seçili hesabın Drive dosyaları
+app.get('/api/google/drive/files', async (req, res) => {
+  const entry = getClientForAccount(req.query.account);
+  if (!entry) return res.status(401).json({ error: 'Bagli hesap yok' });
   try {
-    const accessToken = (await oauth2Client.getAccessToken()).token;
-    const response = await fetch('https://photospicker.googleapis.com/v1/sessions', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({}),
+    const drive = google.drive({ version: 'v3', auth: entry.client });
+    const listRes = await drive.files.list({
+      pageSize: 30,
+      fields: 'files(id, name, mimeType, size, modifiedTime, webViewLink, thumbnailLink, webContentLink)'
     });
-    const data = await response.json();
-    res.status(response.status).json(data);
+    res.json({ account: entry.email, files: listRes.data.files || [] });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: 'Drive verisi alinamadi' });
   }
 });
 
-// 8. Google Photos Picker API: Seçilen Medyaları Getir
-app.get('/api/google/photos/items/:sessionId', ensureAuth, async (req, res) => {
-  try {
-    const accessToken = (await oauth2Client.getAccessToken()).token;
-    const response = await fetch(
-      `https://photospicker.googleapis.com/v1/mediaItems?sessionId=${encodeURIComponent(req.params.sessionId)}`,
-      { headers: { Authorization: `Bearer ${accessToken}` } }
-    );
-    const data = await response.json();
-    res.status(response.status).json(data);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-const PORT = process.env.PORT || 4000;
-
+// 6. Drive dosya önizleme / indirme proxy'si (hesap destekli)
 app.get('/api/google/drive/file/:id', async (req, res) => {
+  const entry = getClientForAccount(req.query.account);
+  if (!entry) return res.status(401).json({ error: 'Bagli hesap yok' });
   try {
-    const drive = google.drive({ version: 'v3', auth: oauth2Client });
+    const drive = google.drive({ version: 'v3', auth: entry.client });
     const meta = await drive.files.get({ fileId: req.params.id, fields: 'name, mimeType' });
     const streamRes = await drive.files.get(
       { fileId: req.params.id, alt: 'media' },
@@ -192,4 +160,5 @@ app.get('/api/google/drive/file/:id', async (req, res) => {
   }
 });
 
-app.listen(PORT, () => console.log(`YONETIM Backend çalışıyor: http://localhost:${PORT}`));
+app.get('/', (req, res) => res.send('Yonetim Backend Aktif'));
+app.listen(PORT, () => console.log(`Server ${PORT} portunda calisiyor`));
