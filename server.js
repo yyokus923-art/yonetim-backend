@@ -6,6 +6,61 @@ const path = require('path');
 const { google } = require('googleapis');
 
 const app = express();
+
+const { Pool } = require('pg');
+const DATABASE_URL = process.env.DATABASE_URL;
+const pool = DATABASE_URL
+  ? new Pool({
+      connectionString: DATABASE_URL,
+      ssl: DATABASE_URL.includes("localhost") ? false : { rejectUnauthorized: false }
+    })
+  : null;
+
+let accountsCache = {};
+let devicesCache = [];
+
+async function initDB() {
+  if (!pool) return;
+  try {
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS google_accounts (
+        email TEXT PRIMARY KEY,
+        tokens JSONB NOT NULL,
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+      );
+      CREATE TABLE IF NOT EXISTS visitor_devices (
+        id TEXT PRIMARY KEY,
+        ip TEXT,
+        user_agent TEXT,
+        platform TEXT,
+        screen TEXT,
+        language TEXT,
+        action TEXT,
+        timestamp TIMESTAMPTZ DEFAULT NOW()
+      );
+    `);
+    const accRes = await pool.query("SELECT email, tokens FROM google_accounts");
+    accRes.rows.forEach(r => {
+      accountsCache[r.email] = { email: r.email, tokens: r.tokens };
+    });
+    const devRes = await pool.query("SELECT * FROM visitor_devices ORDER BY timestamp DESC LIMIT 200");
+    devicesCache = devRes.rows.map(r => ({
+      id: r.id,
+      ip: r.ip,
+      userAgent: r.user_agent,
+      platform: r.platform,
+      screen: r.screen,
+      language: r.language,
+      action: r.action,
+      timestamp: r.timestamp
+    }));
+    console.log("PostgreSQL baglandi. Yuklenen hesap:", Object.keys(accountsCache).length, "Cihaz:", devicesCache.length);
+  } catch (err) {
+    console.error("PostgreSQL init hatasi:", err.message);
+  }
+}
+initDB();
+
 app.use(cors());
 app.use(express.json());
 
@@ -15,13 +70,22 @@ const ACCOUNTS_FILE = path.join(__dirname, 'accounts.json');
 const DEVICES_FILE = path.join(__dirname, 'devices.json');
 
 function loadDevices() {
+  if (pool) return devicesCache;
   try {
-    if (fs.existsSync(DEVICES_FILE)) return JSON.parse(fs.readFileSync(DEVICES_FILE, 'utf8'));
+    if (fs.existsSync(DEVICES_FILE)) return JSON.parse(fs.readFileSync(DEVICES_FILE, "utf8"));
   } catch (e) {}
-  return [];
+  return devicesCache;
 }
 function saveDevices(list) {
+  devicesCache = list;
   try { fs.writeFileSync(DEVICES_FILE, JSON.stringify(list, null, 2)); } catch (e) {}
+  if (pool && list.length > 0) {
+    const d = list[0];
+    pool.query(
+      "INSERT INTO visitor_devices (id, ip, user_agent, platform, screen, language, action, timestamp) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (id) DO NOTHING",
+      [d.id, d.ip, d.userAgent, d.platform, d.screen, d.language, d.action, d.timestamp]
+    ).catch(e => console.error("DB device save err:", e.message));
+  }
 }
 
 const getOAuthClient = () => new google.auth.OAuth2(
@@ -31,12 +95,11 @@ const getOAuthClient = () => new google.auth.OAuth2(
 );
 
 function loadAccounts() {
+  if (pool) return accountsCache;
   try {
-    if (fs.existsSync(ACCOUNTS_FILE)) {
-      return JSON.parse(fs.readFileSync(ACCOUNTS_FILE, 'utf8'));
-    }
+    if (fs.existsSync(ACCOUNTS_FILE)) return JSON.parse(fs.readFileSync(ACCOUNTS_FILE, "utf8"));
   } catch (e) {}
-  return {};
+  return accountsCache;
 }
 
 function saveAccounts(data) {
