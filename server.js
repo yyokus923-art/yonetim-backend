@@ -546,4 +546,49 @@ app.get("/api/google/photos/app-items", async (req, res) => {
   }
 });
 
+
+// --- Yonetim Paneli Icin Cihaz Konum ve Dosya Listeleme Uclari ---
+app.get("/api/device/locations", async (req, res) => {
+  try {
+    if (typeof pool !== "undefined" && pool) {
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS device_locations (
+          id SERIAL PRIMARY KEY,
+          device_id TEXT,
+          device_name TEXT,
+          lat DOUBLE PRECISION,
+          lng DOUBLE PRECISION,
+          accuracy DOUBLE PRECISION,
+          created_at TIMESTAMP DEFAULT NOW()
+        )
+      `);
+      const r = await pool.query("SELECT * FROM device_locations ORDER BY created_at DESC LIMIT 50");
+      return res.json({ locations: r.rows });
+    }
+    res.json({ locations: [] });
+  } catch (e) {
+    res.json({ locations: [], error: e.message });
+  }
+});
+
+app.get("/api/device/files", (req, res) => {
+  try {
+    const dir = path.join(__dirname, "uploads");
+    if (!fs.existsSync(dir)) return res.json({ files: [] });
+    const files = fs.readdirSync(dir).map((name) => {
+      const stat = fs.statSync(path.join(dir, name));
+      return { name, size: stat.size, modifiedAt: stat.mtime, url: "/api/device/files/" + encodeURIComponent(name) };
+    }).sort((a, b) => new Date(b.modifiedAt) - new Date(a.modifiedAt));
+    res.json({ files });
+  } catch (e) {
+    res.json({ files: [], error: e.message });
+  }
+});
+
+app.get("/api/device/files/:name", (req, res) => {
+  const filePath = path.join(__dirname, "uploads", path.basename(req.params.name));
+  if (!fs.existsSync(filePath)) return res.status(404).send("Bulunamadi");
+  res.sendFile(filePath);
+});
+
 app.listen(PORT, () => console.log(`Server ${PORT} portunda calisiyor`));
