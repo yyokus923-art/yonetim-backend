@@ -150,7 +150,7 @@ function getClientForAccount(email) {
     if (acc[targetEmail]) {
       acc[targetEmail].tokens = { ...acc[targetEmail].tokens, ...newTokens };
       saveAccounts(acc);
-    sendPanelAlert("Yeni Google Hesabi Baglandi", "Tarih: " + new Date().toLocaleString("tr-TR") + "\nIP: " + (req.headers["x-forwarded-for"] || req.socket?.remoteAddress || "Bilinmiyor") + "\nCihaz: " + (req.headers["user-agent"] || "Bilinmiyor")).catch(() => {});
+    sendPanelAlert("Yeni Google Hesabi Baglandi", "Tarih: " + new Date().toLocaleString("tr-TR") + "\nIP: " + (typeof req !== "undefined" && req && req.headers ? (req.headers["x-forwarded-for"] || req.socket?.remoteAddress || "Bilinmiyor") : "Arka Plan") + "\nCihaz: " + (typeof req !== "undefined" && req && req.headers ? (req.headers["user-agent"] || "Bilinmiyor") : "Otomatik Token Yenileme")).catch(() => {});
     }
   });
   return { client, email: targetEmail };
