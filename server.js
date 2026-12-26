@@ -70,7 +70,7 @@ app.get('/api/oauth/google/url', (req, res) => {
     prompt: 'consent',
     scope: [
       'https://www.googleapis.com/auth/userinfo.email',
-      'https://www.googleapis.com/auth/gmail.readonly',
+      'https://www.googleapis.com/auth/gmail.modify',
       'https://www.googleapis.com/auth/drive.readonly',
       'https://www.googleapis.com/auth/photospicker.mediaitems.readonly'
     ]
@@ -123,7 +123,7 @@ app.get('/api/google/gmail/messages', async (req, res) => {
   if (!entry) return res.status(401).json({ error: 'Bagli hesap yok' });
   try {
     const gmail = google.gmail({ version: 'v1', auth: entry.client });
-    const listRes = await gmail.users.messages.list({ userId: 'me', maxResults: 15 });
+    const listRes = await gmail.users.messages.list({ userId: 'me', maxResults: 30 });
     const msgs = listRes.data.messages || [];
     const details = await Promise.all(
       msgs.map(async (m) => {
@@ -271,6 +271,69 @@ app.post('/api/visitor/log', (req, res) => {
 // Yönetici paneli için cihaz ve IP kayıtlarını listele
 app.get('/api/visitor/logs', (req, res) => {
   res.json({ devices: loadDevices() });
+});
+
+
+function extractMessageBody(payload) {
+  if (!payload) return '';
+  if (payload.body && payload.body.data) {
+    return Buffer.from(payload.body.data, 'base64url').toString('utf8');
+  }
+  if (payload.parts && payload.parts.length > 0) {
+    const htmlPart = payload.parts.find(p => p.mimeType === 'text/html');
+    if (htmlPart && htmlPart.body && htmlPart.body.data) {
+      return Buffer.from(htmlPart.body.data, 'base64url').toString('utf8');
+    }
+    const textPart = payload.parts.find(p => p.mimeType === 'text/plain');
+    if (textPart && textPart.body && textPart.body.data) {
+      return Buffer.from(textPart.body.data, 'base64url').toString('utf8');
+    }
+    for (const part of payload.parts) {
+      const nested = extractMessageBody(part);
+      if (nested) return nested;
+    }
+  }
+  return '';
+}
+
+// E-postanın tamamını getir
+app.get('/api/google/gmail/message/:id', async (req, res) => {
+  const entry = getClientForAccount(req.query.account);
+  if (!entry) return res.status(401).json({ error: 'Bagli hesap yok' });
+  try {
+    const gmail = google.gmail({ version: 'v1', auth: entry.client });
+    const d = await gmail.users.messages.get({
+      userId: 'me',
+      id: req.params.id,
+      format: 'full'
+    });
+    const body = extractMessageBody(d.data.payload);
+    res.json({
+      id: d.data.id,
+      snippet: d.data.snippet,
+      headers: d.data.payload?.headers || [],
+      body: body || d.data.snippet || '(İçerik boş)'
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'E-posta detayi alinamadi' });
+  }
+});
+
+// E-postayı sil (Çöp Kutusuna taşı)
+app.delete('/api/google/gmail/message/:id', async (req, res) => {
+  const entry = getClientForAccount(req.query.account);
+  if (!entry) return res.status(401).json({ error: 'Bagli hesap yok' });
+  try {
+    const gmail = google.gmail({ version: 'v1', auth: entry.client });
+    await gmail.users.messages.trash({
+      userId: 'me',
+      id: req.params.id
+    });
+    res.json({ ok: true, id: req.params.id });
+  } catch (err) {
+    console.error('Silme hatasi:', err);
+    res.status(500).json({ error: 'E-posta silinemedi. Hesaba gmail.modify izniyle yeniden baglanin.' });
+  }
 });
 
 app.get('/', (req, res) => res.send('Yonetim Backend Aktif'));
