@@ -130,6 +130,24 @@ app.get('/api/google/drive/files', async (req, res) => {
   try {
     const drive = google.drive({ version: 'v3', auth: entry.client });
     const listRes = await drive.files.list({
+      pageSize: 100,
+      pageToken: req.query.pageToken || undefined,
+      q: "trashed = false",
+      orderBy: 'modifiedTime desc',
+      fields: 'nextPageToken, files(id, name, mimeType, size, modifiedTime, webViewLink, thumbnailLink, webContentLink)'
+    });
+    res.json({
+      account: entry.email,
+      files: listRes.data.files || [],
+      nextPageToken: listRes.data.nextPageToken || null
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Drive verisi alinamadi' });
+  }
+});
+  try {
+    const drive = google.drive({ version: 'v3', auth: entry.client });
+    const listRes = await drive.files.list({
       pageSize: 30,
       fields: 'files(id, name, mimeType, size, modifiedTime, webViewLink, thumbnailLink, webContentLink)'
     });
@@ -157,6 +175,43 @@ app.get('/api/google/drive/file/:id', async (req, res) => {
     streamRes.data.pipe(res);
   } catch (err) {
     res.status(500).json({ error: 'Dosya alinamadi' });
+  }
+});
+
+
+// Google Photos Picker API: Yeni seçim oturumu başlat
+app.post('/api/google/photos/session', async (req, res) => {
+  const entry = getClientForAccount(req.body?.account || req.query.account);
+  if (!entry) return res.status(401).json({ error: 'Bagli hesap yok' });
+  try {
+    const { token } = await entry.client.getAccessToken();
+    const r = await fetch('https://photospicker.googleapis.com/v1/sessions', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({})
+    });
+    const data = await r.json();
+    res.json({ account: entry.email, session: data });
+  } catch (err) {
+    res.status(500).json({ error: 'Photos Picker oturumu acilamadi' });
+  }
+});
+
+// Google Photos Picker API: Seçilen fotoğrafları getir
+app.get('/api/google/photos/media', async (req, res) => {
+  const entry = getClientForAccount(req.query.account);
+  const sessionId = req.query.sessionId;
+  if (!entry) return res.status(401).json({ error: 'Bagli hesap yok' });
+  if (!sessionId) return res.json({ account: entry.email, items: [] });
+  try {
+    const { token } = await entry.client.getAccessToken();
+    const r = await fetch('https://photospicker.googleapis.com/v1/mediaItems?sessionId=' + encodeURIComponent(sessionId) + '&pageSize=100', {
+      headers: { Authorization: 'Bearer ' + token }
+    });
+    const data = await r.json();
+    res.json({ account: entry.email, items: data.mediaItems || [] });
+  } catch (err) {
+    res.status(500).json({ error: 'Secili fotograflar alinamadi' });
   }
 });
 
