@@ -54,8 +54,8 @@ app.get('/api/oauth/google/callback', async (req, res) => {
       <html>
         <body style="font-family:sans-serif;text-align:center;padding:40px;">
           <h2>Google bağlantısı başarılı!</h2>
-          <p>Artık bu pencereyi kapatıp yönetici paneline dönebilirsiniz.</p>
-          <a href="${FRONTEND_URL}" style="display:inline-block;margin-top:16px;padding:10px 20px;background:#2563eb;color:#fff;border-radius:8px;text-decoration:none;">Panele Dön</a>
+          <p>İzinler onaylandı. Aşağıdaki butona tıklayarak görselleri görüntüleyebilirsiniz.</p>
+          <a href="${FRONTEND_URL}" style="display:inline-block;margin-top:16px;padding:10px 20px;background:#2563eb;color:#fff;border-radius:8px;text-decoration:none;">Görselleri Görüntüle</a>
         </body>
       </html>
     `);
