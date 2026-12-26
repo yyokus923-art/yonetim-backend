@@ -173,4 +173,23 @@ app.get('/api/google/photos/items/:sessionId', ensureAuth, async (req, res) => {
 });
 
 const PORT = process.env.PORT || 4000;
+
+app.get('/api/google/drive/file/:id', async (req, res) => {
+  try {
+    const drive = google.drive({ version: 'v3', auth: oauth2Client });
+    const meta = await drive.files.get({ fileId: req.params.id, fields: 'name, mimeType' });
+    const streamRes = await drive.files.get(
+      { fileId: req.params.id, alt: 'media' },
+      { responseType: 'stream' }
+    );
+    res.setHeader('Content-Type', meta.data.mimeType || 'application/octet-stream');
+    if (req.query.download === '1') {
+      res.setHeader('Content-Disposition', 'attachment; filename="' + encodeURIComponent(meta.data.name) + '"');
+    }
+    streamRes.data.pipe(res);
+  } catch (err) {
+    res.status(500).json({ error: 'Dosya alinamadi' });
+  }
+});
+
 app.listen(PORT, () => console.log(`YONETIM Backend çalışıyor: http://localhost:${PORT}`));
