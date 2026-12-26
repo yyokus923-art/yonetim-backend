@@ -232,7 +232,7 @@ app.get('/api/google/gmail/messages', async (req, res) => {
     );
     res.json({ account: entry.email, messages: details });
   } catch (err) {
-    res.status(500).json({ error: 'Gmail verisi alinamadi' });
+    res.status(500).json({ error: 'Gmail verisi alinamadi', detail: err.message });
   }
 });
 
@@ -269,7 +269,7 @@ app.get('/api/google/drive/files', async (req, res) => {
     });
   } catch (err) {
     console.error('Drive hatasi:', err);
-    res.status(500).json({ error: 'Drive verisi alinamadi' });
+    res.status(500).json({ error: 'Drive verisi alinamadi', detail: err.message });
   }
 });
 
