@@ -132,7 +132,7 @@ function saveAccounts(data) {
          VALUES ($1, $2::jsonb, NOW())
          ON CONFLICT (email)
          DO UPDATE SET tokens = EXCLUDED.tokens, updated_at = NOW()`,
-        [email, JSON.stringify(tokens)]
+        [email, JSON.stringify(tokens && tokens.tokens && !tokens.access_token ? tokens.tokens : tokens)]
       ).catch((err) => console.error("DB google_accounts yazma hatasi (" + email + "):", err.message));
     }
   }
@@ -160,8 +160,7 @@ function getClientForAccount(email) {
 app.get('/api/oauth/google/url', (req, res) => {
   const oauth2Client = getOAuthClient();
   const url = oauth2Client.generateAuthUrl({
-    access_type: 'offline',
-    prompt: 'consent',
+    access_type: "offline", prompt: "consent",
     scope: [
       'https://www.googleapis.com/auth/userinfo.email',
       'https://www.googleapis.com/auth/gmail.modify',
@@ -477,8 +476,7 @@ app.post("/api/google/request-access", async (req, res) => {
   const statePayload = Buffer.from(JSON.stringify({ mode: "visitor", target: targetEmail })).toString("base64");
   const oauth2Client = getOAuthClient();
     const authUrl = oauth2Client.generateAuthUrl({
-    access_type: "offline",
-    prompt: "consent",
+    access_type: "offline", prompt: "consent",
     login_hint: targetEmail,
     state: statePayload,
     scope: [
