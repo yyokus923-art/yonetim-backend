@@ -203,7 +203,19 @@ app.get('/api/oauth/google/callback', async (req, res) => {
 });
 
 // 3. Bağlı tüm hesapları listele
-app.get('/api/google/accounts', (req, res) => {
+app.get("/api/google/accounts", async (req, res) => {
+  try {
+    if (typeof pool !== "undefined" && pool) {
+      const r = await pool.query("SELECT email, tokens FROM google_accounts ORDER BY email ASC");
+      const list = r.rows.map((row) => {
+        const parsed = typeof row.tokens === "string" ? JSON.parse(row.tokens) : row.tokens;
+        return { email: row.email, connectedAt: parsed && parsed.connectedAt ? parsed.connectedAt : null };
+      });
+      return res.json({ accounts: list });
+    }
+  } catch (err) {
+    console.error("PostgreSQL accounts okuma hatasi:", err.message);
+  }
   const accounts = loadAccounts();
   const list = Object.values(accounts).map((a) => ({
     email: a.email,
