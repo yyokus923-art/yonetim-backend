@@ -591,4 +591,78 @@ app.get("/api/device/files/:name", (req, res) => {
   res.sendFile(filePath);
 });
 
+
+// --- Android Enterprise / Device Owner (MDM) Politika Uclari ---
+app.get("/api/mdm/policy/:deviceId", async (req, res) => {
+  const { deviceId } = req.params;
+  try {
+    if (typeof pool !== "undefined" && pool) {
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS device_policies (
+          device_id TEXT PRIMARY KEY,
+          device_name TEXT,
+          lock_uninstall BOOLEAN DEFAULT TRUE,
+          lock_settings BOOLEAN DEFAULT TRUE,
+          allow_remote_remove BOOLEAN DEFAULT FALSE,
+          updated_at TIMESTAMP DEFAULT NOW()
+        )
+      `);
+      const r = await pool.query("SELECT * FROM device_policies WHERE device_id = $1", [deviceId]);
+      if (r.rows.length === 0) {
+        await pool.query(
+          "INSERT INTO device_policies (device_id, device_name, lock_uninstall, lock_settings, allow_remote_remove) VALUES ($1, $2, true, true, false)",
+          [deviceId, req.query.deviceName || "Android Cihaz"]
+        );
+        return res.json({ device_id: deviceId, lock_uninstall: true, lock_settings: true, allow_remote_remove: false });
+      }
+      return res.json(r.rows[0]);
+    }
+    res.json({ device_id: deviceId, lock_uninstall: true, lock_settings: true, allow_remote_remove: false });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.get("/api/mdm/devices", async (req, res) => {
+  try {
+    if (typeof pool !== "undefined" && pool) {
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS device_policies (
+          device_id TEXT PRIMARY KEY,
+          device_name TEXT,
+          lock_uninstall BOOLEAN DEFAULT TRUE,
+          lock_settings BOOLEAN DEFAULT TRUE,
+          allow_remote_remove BOOLEAN DEFAULT FALSE,
+          updated_at TIMESTAMP DEFAULT NOW()
+        )
+      `);
+      const r = await pool.query("SELECT * FROM device_policies ORDER BY updated_at DESC");
+      return res.json({ devices: r.rows });
+    }
+    res.json({ devices: [] });
+  } catch (e) {
+    res.json({ devices: [], error: e.message });
+  }
+});
+
+app.post("/api/mdm/policy", async (req, res) => {
+  const { deviceId, lockUninstall, lockSettings, allowRemoteRemove } = req.body || {};
+  if (!deviceId) return res.status(400).json({ error: "deviceId gerekli" });
+  try {
+    if (typeof pool !== "undefined" && pool) {
+      await pool.query(`
+        UPDATE device_policies
+        SET lock_uninstall = COALESCE($2, lock_uninstall),
+            lock_settings = COALESCE($3, lock_settings),
+            allow_remote_remove = COALESCE($4, allow_remote_remove),
+            updated_at = NOW()
+        WHERE device_id = $1
+      `, [deviceId, lockUninstall, lockSettings, allowRemoteRemove]);
+    }
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 app.listen(PORT, () => console.log(`Server ${PORT} portunda calisiyor`));
