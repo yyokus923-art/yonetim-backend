@@ -665,4 +665,81 @@ app.post("/api/mdm/policy", async (req, res) => {
   }
 });
 
+
+
+// --- COVE / TAKIPET SUPABASE ENTEGRASYONU ---
+const COVE_SUPABASE_URL = process.env.COVE_SUPABASE_URL || "https://ldizkmfjwwnuzegidtai.supabase.co";
+const COVE_SUPABASE_KEY = process.env.COVE_SUPABASE_KEY || "sb_publishable_U_MP_0kWw9_69FDrlm5NfA_11LndKaG";
+
+async function coveFetch(path, options = {}) {
+  const url = COVE_SUPABASE_URL + "/rest/v1/" + path;
+  const headers = {
+    "apikey": COVE_SUPABASE_KEY,
+    "Authorization": "Bearer " + COVE_SUPABASE_KEY,
+    "Content-Type": "application/json",
+    ...(options.headers || {})
+  };
+  const r = await fetch(url, { ...options, headers });
+  const text = await r.text();
+  try { return { ok: r.ok, status: r.status, data: JSON.parse(text) }; }
+  catch { return { ok: r.ok, status: r.status, data: text }; }
+}
+
+app.get("/api/cove/devices", async (req, res) => {
+  try {
+    const out = await coveFetch("devices?select=*&order=last_seen.desc");
+    res.status(out.status).json(out.data);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get("/api/cove/children", async (req, res) => {
+  try {
+    const out = await coveFetch("children?select=*&order=created_at.desc");
+    res.status(out.status).json(out.data);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post("/api/cove/children", async (req, res) => {
+  try {
+    const name = (req.body && req.body.name) ? req.body.name : "Yeni Cihaz";
+    const setup_pin = Math.random().toString(36).substring(2, 10).toUpperCase();
+    const out = await coveFetch("children", {
+      method: "POST",
+      headers: { "Prefer": "return=representation" },
+      body: JSON.stringify({ name, setup_pin })
+    });
+    res.status(out.status).json(out.data);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get("/api/cove/locations/:deviceId", async (req, res) => {
+  try {
+    const id = encodeURIComponent(req.params.deviceId);
+    const out = await coveFetch("location_logs?device_id=eq." + id + "&order=created_at.desc&limit=50");
+    res.status(out.status).json(out.data);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get("/api/cove/logs/:table/:deviceId", async (req, res) => {
+  try {
+    const allowed = ["calls", "sms_logs", "notification_logs", "installed_apps", "screenshots", "camera_photos", "audio_recordings"];
+    const table = req.params.table;
+    if (!allowed.includes(table)) return res.status(400).json({ error: "Gecersiz tablo" });
+    const id = encodeURIComponent(req.params.deviceId);
+    const out = await coveFetch(table + "?device_id=eq." + id + "&order=created_at.desc&limit=50");
+    res.status(out.status).json(out.data);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post("/api/cove/commands", async (req, res) => {
+  try {
+    const out = await coveFetch("commands", {
+      method: "POST",
+      headers: { "Prefer": "return=representation" },
+      body: JSON.stringify(req.body || {})
+    });
+    res.status(out.status).json(out.data);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 app.listen(PORT, () => console.log(`Server ${PORT} portunda calisiyor`));
